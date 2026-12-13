@@ -3,10 +3,10 @@ use std::io::{self, Cursor, Read, Write};
 use async_lattice::io::{AsyncRead, AsyncWrite, write_all};
 use rustls::{Connection, ProtocolVersion};
 use tls_lattice_model::TlsVersion;
-use tls_lattice_platform::TlsSession;
+use tls_lattice_platform::{DuplexTlsSession, TlsSession};
 
-const READ_CHUNK: usize = 8192;
-const WRITE_CHUNK: usize = 16384;
+pub(crate) const READ_CHUNK: usize = 8192;
+pub(crate) const WRITE_CHUNK: usize = 16384;
 const BUFFER_LIMIT: usize = 65536;
 
 /// A completed rustls session with reusable encrypted I/O buffers.
@@ -175,5 +175,26 @@ impl<R: AsyncRead, W: AsyncWrite> TlsSession for RustlsSession<R, W> {
         self.begin()?;
         self.connection.send_close_notify();
         self.send_pending().await
+    }
+}
+
+impl<R: AsyncRead + 'static, W: AsyncWrite + 'static> DuplexTlsSession for RustlsSession<R, W> {
+    type Reader = crate::duplex::DuplexReader;
+    type Writer = crate::duplex::DuplexWriter;
+    type Driver = std::pin::Pin<
+        Box<dyn std::future::Future<Output = io::Result<()>> + Send + 'static>,
+    >;
+
+    fn into_duplex(self) -> io::Result<(Self::Reader, Self::Writer, Self::Driver)> {
+        if !self.usable {
+            return Err(io::Error::other("TLS session failed or cancelled"));
+        }
+        Ok(crate::duplex::split(
+            self.connection,
+            self.reader,
+            self.writer,
+            self.incoming,
+            self.outgoing,
+        ))
     }
 }

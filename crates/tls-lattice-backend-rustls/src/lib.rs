@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod duplex;
 mod session;
 
 use std::{io, sync::Arc};
@@ -11,6 +12,7 @@ use rustls::{ClientConnection, ServerConnection};
 use tls_lattice_platform::{ClientHandshake, ServerHandshake};
 
 pub use rustls::{ClientConfig, RootCertStore, ServerConfig, crypto, pki_types};
+pub use duplex::{DuplexReader, DuplexWriter};
 pub use session::RustlsSession;
 
 /// Client engine with explicit certificate verification and peer identity.

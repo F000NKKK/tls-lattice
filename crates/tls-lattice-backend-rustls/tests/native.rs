@@ -1,0 +1,240 @@
+#![cfg(all(target_os = "linux", any(feature = "ring", feature = "aws-lc")))]
+
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use async_lattice::{
+    io::{AsyncRead, write_all},
+    native::Runtime,
+    runtime::{
+        oneshot,
+        timer::{TimeoutResult, timeout_at},
+    },
+};
+use rcgen::{CertifiedKey, generate_simple_self_signed};
+use rustls::{ClientConfig, RootCertStore, ServerConfig, pki_types::PrivateKeyDer};
+use tls_lattice_backend_rustls::{RustlsClient, RustlsServer};
+use tls_lattice_model::TlsVersion;
+use tls_lattice_platform::{ClientHandshake, ServerHandshake, TlsSession};
+use transport_lattice::{
+    NativeProvider,
+    platform::{TcpBind, TcpConnection, TcpConnector, TcpListener},
+};
+
+fn configs() -> (Arc<ServerConfig>, Arc<ClientConfig>) {
+    let CertifiedKey { cert, signing_key } =
+        generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert = cert.der().clone();
+    let key = PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap();
+
+    #[cfg(feature = "ring")]
+    #[allow(deprecated)]
+    let crypto = Arc::new(rustls::crypto::ring::default_provider());
+    #[cfg(all(not(feature = "ring"), feature = "aws-lc"))]
+    let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+
+    let mut server = ServerConfig::builder_with_provider(Arc::clone(&crypto))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.clone()], key)
+        .unwrap();
+    server.alpn_protocols = vec![b"dot".to_vec()];
+    let mut roots = RootCertStore::empty();
+    roots.add(cert).unwrap();
+    let mut client = ClientConfig::builder_with_provider(crypto)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    client.alpn_protocols = vec![b"dot".to_vec()];
+    (Arc::new(server), Arc::new(client))
+}
+
+async fn read_bytes(reader: &mut impl AsyncRead, length: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(length);
+    while bytes.len() < length {
+        assert_ne!(reader.read_append(&mut bytes).await.unwrap(), 0);
+    }
+    bytes
+}
+
+#[test]
+fn authenticated_native_tls_roundtrip_and_clean_close() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (server_config, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = async {
+                let (reader, writer) = listener.accept().await.unwrap().split();
+                let mut tls = RustlsServer::new(server_config)
+                    .accept(reader, writer)
+                    .await
+                    .unwrap();
+                assert_eq!(tls.alpn(), Some(&b"dot"[..]));
+                assert_eq!(read_bytes(&mut tls, 3).await, b"abc".as_slice());
+                write_all(&mut tls, b"xyz").await.unwrap();
+                let mut bytes = Vec::with_capacity(8);
+                assert_eq!(tls.read_append(&mut bytes).await.unwrap(), 0);
+                drop(tls);
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                let mut tls =
+                    RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                        .connect(reader, writer)
+                        .await
+                        .unwrap();
+                assert_eq!(tls.version(), TlsVersion::Tls13);
+                assert_eq!(tls.alpn(), Some(&b"dot"[..]));
+                write_all(&mut tls, b"abc").await.unwrap();
+                assert_eq!(read_bytes(&mut tls, 3).await, b"xyz".as_slice());
+                tls.close().await.unwrap();
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
+}
+
+#[test]
+fn wrong_identity_is_rejected() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (server_config, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = async {
+                let (reader, writer) = listener.accept().await.unwrap().split();
+                assert!(
+                    RustlsServer::new(server_config)
+                        .accept(reader, writer)
+                        .await
+                        .is_err()
+                );
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                assert!(
+                    RustlsClient::new(client_config, "wrong.example".try_into().unwrap())
+                        .connect(reader, writer)
+                        .await
+                        .is_err()
+                );
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
+}
+
+#[test]
+fn unclean_transport_eof_is_not_a_clean_tls_close() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (server_config, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = async {
+                let (reader, writer) = listener.accept().await.unwrap().split();
+                let session = RustlsServer::new(server_config)
+                    .accept(reader, writer)
+                    .await
+                    .unwrap();
+                drop(session);
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                let mut session =
+                    RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                        .connect(reader, writer)
+                        .await
+                        .unwrap();
+                let mut buffer = Vec::with_capacity(32);
+                assert_eq!(
+                    session.read_append(&mut buffer).await.unwrap_err().kind(),
+                    io::ErrorKind::UnexpectedEof
+                );
+                assert!(buffer.is_empty());
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
+}
+
+#[test]
+fn cancelled_read_invalidates_session() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (server_config, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let (done, wait) = oneshot::channel();
+            let server = async {
+                let (reader, writer) = listener.accept().await.unwrap().split();
+                let session = RustlsServer::new(server_config)
+                    .accept(reader, writer)
+                    .await
+                    .unwrap();
+                wait.await.unwrap();
+                drop(session);
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                let mut session =
+                    RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                        .connect(reader, writer)
+                        .await
+                        .unwrap();
+                let mut buffer = Vec::with_capacity(32);
+                assert!(matches!(
+                    timeout_at(
+                        &clock,
+                        Instant::now() + Duration::from_millis(50),
+                        session.read_append(&mut buffer),
+                    )
+                    .await,
+                    TimeoutResult::Elapsed
+                ));
+                assert!(buffer.is_empty());
+                assert!(session.read_append(&mut buffer).await.is_err());
+                done.send(()).unwrap();
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
+}

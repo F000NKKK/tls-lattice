@@ -1,0 +1,18 @@
+[package]
+name = "tls-lattice"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Unified TLS Lattice facade."
+
+[features]
+default = []
+rustls-ring = ["dep:tls-lattice-backend-rustls", "tls-lattice-backend-rustls/ring"]
+rustls-aws-lc = ["dep:tls-lattice-backend-rustls", "tls-lattice-backend-rustls/aws-lc"]
+
+[dependencies]
+tls-lattice-model.workspace = true
+tls-lattice-platform.workspace = true
+tls-lattice-backend-rustls = { workspace = true, optional = true }

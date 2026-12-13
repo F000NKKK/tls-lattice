@@ -13,3 +13,9 @@ sessions, DTLS and DNS integration remain to be implemented. Cancellation
 or incomplete I/O requires discarding the session.
 
 [Architecture](ARCHITECTURE.md) · [Русский](README.ru.md)
+
+The rustls backend implements `DuplexTlsSession` with an explicitly polled
+protocol driver and independent encrypted transport pumps. Each direction
+has bounded in-flight storage; cancellation of a pending plaintext operation
+or dropping either half aborts the connection. The driver must run alongside
+both halves. This path does not yet expose an orderly duplex close operation.

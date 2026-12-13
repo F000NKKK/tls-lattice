@@ -7,10 +7,11 @@ use std::{
 };
 
 use async_lattice::{
-    io::{AsyncRead, write_all},
+    io::{AsyncRead, AsyncWrite, write_all},
     native::Runtime,
     runtime::{
         oneshot,
+        race::{Either, race},
         timer::{TimeoutResult, timeout_at},
     },
 };
@@ -18,7 +19,7 @@ use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rustls::{ClientConfig, RootCertStore, ServerConfig, pki_types::PrivateKeyDer};
 use tls_lattice_backend_rustls::{RustlsClient, RustlsServer};
 use tls_lattice_model::TlsVersion;
-use tls_lattice_platform::{ClientHandshake, ServerHandshake, TlsSession};
+use tls_lattice_platform::{ClientHandshake, DuplexTlsSession, ServerHandshake, TlsSession};
 use transport_lattice::{
     NativeProvider,
     platform::{TcpBind, TcpConnection, TcpConnector, TcpListener},
@@ -229,6 +230,112 @@ fn cancelled_read_invalidates_session() {
                 ));
                 assert!(buffer.is_empty());
                 assert!(session.read_append(&mut buffer).await.is_err());
+                done.send(()).unwrap();
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
+}
+
+#[test]
+fn duplex_read_wait_does_not_block_writing() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (server_config, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = async {
+                let (reader, writer) = listener.accept().await.unwrap().split();
+                let mut session = RustlsServer::new(server_config)
+                    .accept(reader, writer)
+                    .await
+                    .unwrap();
+                assert_eq!(read_bytes(&mut session, 3).await, b"abc".as_slice());
+                write_all(&mut session, b"xyz").await.unwrap();
+                session.close().await.unwrap();
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                let session = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await
+                    .unwrap();
+                let (mut reader, mut writer, driver) = session.into_duplex().unwrap();
+                let application = async {
+                    let (answer, ()) = async_lattice::join!(
+                        read_bytes(&mut reader, 3),
+                        async {
+                            write_all(&mut writer, b"abc").await.unwrap();
+                            writer.flush().await.unwrap();
+                        }
+                    );
+                    assert_eq!(answer, b"xyz".as_slice());
+                    let mut eof = Vec::with_capacity(8);
+                    assert_eq!(reader.read_append(&mut eof).await.unwrap(), 0);
+                };
+                assert!(matches!(
+                    race(driver, application).await,
+                    Either::Second(())
+                ));
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
+}
+
+#[test]
+fn dropping_unpolled_driver_terminates_both_halves() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (server_config, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let (done, wait) = oneshot::channel();
+            let server = async {
+                let (reader, writer) = listener.accept().await.unwrap().split();
+                let session = RustlsServer::new(server_config)
+                    .accept(reader, writer)
+                    .await
+                    .unwrap();
+                wait.await.unwrap();
+                drop(session);
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                let session = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await
+                    .unwrap();
+                let (mut reader, mut writer, driver) = session.into_duplex().unwrap();
+                let mut bytes = Vec::with_capacity(8);
+                let mut read = std::pin::pin!(reader.read_append(&mut bytes));
+                let mut write = std::pin::pin!(writer.write(b"abc"));
+                std::future::poll_fn(|cx| {
+                    use std::future::Future;
+                    assert!(read.as_mut().poll(cx).is_pending());
+                    assert!(write.as_mut().poll(cx).is_pending());
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                drop(driver);
+                assert_eq!(read.await.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+                assert_eq!(write.await.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
                 done.send(()).unwrap();
             };
             async_lattice::join!(server, client);

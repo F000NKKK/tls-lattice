@@ -98,6 +98,12 @@ impl Drop for StopGuard<'_> {
 
 struct DriverGuard(Arc<Shared>);
 
+impl DriverGuard {
+    fn shared(&self) -> &Shared {
+        &self.0
+    }
+}
+
 impl Drop for DriverGuard {
     fn drop(&mut self) {
         self.0.stop(io::ErrorKind::BrokenPipe);
@@ -183,8 +189,7 @@ pub(super) fn split<R: AsyncRead + 'static, W: AsyncWrite + 'static>(
     // unpolled driver must close the application halves.
     let guard = DriverGuard(Arc::clone(&shared));
     let driver = Box::pin(async move {
-        let guard = guard;
-        let shared = &guard.0;
+        let shared = guard.shared();
         let result = match race(
             engine::run(shared, connection, incoming, outgoing),
             race(read_pump(shared, reader), write_pump(shared, writer)),

@@ -181,9 +181,8 @@ impl<R: AsyncRead, W: AsyncWrite> TlsSession for RustlsSession<R, W> {
 impl<R: AsyncRead + 'static, W: AsyncWrite + 'static> DuplexTlsSession for RustlsSession<R, W> {
     type Reader = crate::duplex::DuplexReader;
     type Writer = crate::duplex::DuplexWriter;
-    type Driver = std::pin::Pin<
-        Box<dyn std::future::Future<Output = io::Result<()>> + Send + 'static>,
-    >;
+    type Driver =
+        std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<()>> + Send + 'static>>;
 
     fn into_duplex(self) -> io::Result<(Self::Reader, Self::Writer, Self::Driver)> {
         if !self.usable {

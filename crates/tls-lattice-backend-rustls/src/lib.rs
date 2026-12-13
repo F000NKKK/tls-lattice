@@ -10,7 +10,7 @@ use async_lattice::io::{AsyncRead, AsyncWrite};
 use rustls::{ClientConnection, ServerConnection};
 use tls_lattice_platform::{ClientHandshake, ServerHandshake};
 
-pub use rustls::{ClientConfig, ServerConfig, pki_types};
+pub use rustls::{ClientConfig, RootCertStore, ServerConfig, crypto, pki_types};
 pub use session::RustlsSession;
 
 /// Client engine with explicit certificate verification and peer identity.

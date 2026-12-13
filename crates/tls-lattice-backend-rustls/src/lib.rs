@@ -52,7 +52,8 @@ impl<R: AsyncRead, W: AsyncWrite> ServerHandshake<R, W> for RustlsServer {
     type Session = RustlsSession<R, W>;
 
     async fn accept(&self, reader: R, writer: W) -> io::Result<Self::Session> {
-        let connection = ServerConnection::new(Arc::clone(&self.config)).map_err(io::Error::other)?;
+        let connection =
+            ServerConnection::new(Arc::clone(&self.config)).map_err(io::Error::other)?;
         RustlsSession::handshake(connection.into(), reader, writer).await
     }
 }

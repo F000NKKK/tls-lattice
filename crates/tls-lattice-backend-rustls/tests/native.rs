@@ -92,11 +92,10 @@ fn authenticated_native_tls_roundtrip_and_clean_close() {
                     .await
                     .unwrap()
                     .split();
-                let mut tls =
-                    RustlsClient::new(client_config, "localhost".try_into().unwrap())
-                        .connect(reader, writer)
-                        .await
-                        .unwrap();
+                let mut tls = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await
+                    .unwrap();
                 assert_eq!(tls.version(), TlsVersion::Tls13);
                 assert_eq!(tls.alpn(), Some(&b"dot"[..]));
                 write_all(&mut tls, b"abc").await.unwrap();
@@ -171,11 +170,10 @@ fn unclean_transport_eof_is_not_a_clean_tls_close() {
                     .await
                     .unwrap()
                     .split();
-                let mut session =
-                    RustlsClient::new(client_config, "localhost".try_into().unwrap())
-                        .connect(reader, writer)
-                        .await
-                        .unwrap();
+                let mut session = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await
+                    .unwrap();
                 let mut buffer = Vec::with_capacity(32);
                 assert_eq!(
                     session.read_append(&mut buffer).await.unwrap_err().kind(),
@@ -215,11 +213,10 @@ fn cancelled_read_invalidates_session() {
                     .await
                     .unwrap()
                     .split();
-                let mut session =
-                    RustlsClient::new(client_config, "localhost".try_into().unwrap())
-                        .connect(reader, writer)
-                        .await
-                        .unwrap();
+                let mut session = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await
+                    .unwrap();
                 let mut buffer = Vec::with_capacity(32);
                 assert!(matches!(
                     timeout_at(

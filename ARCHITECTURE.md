@@ -25,3 +25,13 @@ or cryptography. Each write completes after encrypted delivery and flush.
 Dropping either application half, cancelling an in-flight operation, or
 abandoning the driver aborts the session and wakes the remaining operations.
 The exclusive-session close API remains the orderly shutdown path.
+
+## QUIC v1 handshake engine
+
+The rustls backend can also start a detached TLS 1.3 handshake with the
+existing client or server configuration. It exposes rustls's QUIC-specific
+handshake connection and key changes, not TLS records or an Async I/O session.
+QUIC must supply ordered, authenticated CRYPTO data by packet number space,
+validate transport parameters, and apply key changes only to the appropriate
+packet space. These entry points do not supply a QUIC connection, packet I/O,
+or HTTP/3; those layers are independent of this TLS backend.

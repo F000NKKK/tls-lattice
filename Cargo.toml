@@ -14,5 +14,5 @@ transport-lattice = { git = "https://github.com/F000NKKK/transport-lattice", rev
 tls-lattice-model = { path = "crates/tls-lattice-model", version = "0.1.0" }
 tls-lattice-platform = { path = "crates/tls-lattice-platform", version = "0.1.0" }
 tls-lattice-backend-rustls = { path = "crates/tls-lattice-backend-rustls", version = "0.1.0", default-features = false }
-rustls = { version = "0.23.45", default-features = false, features = ["std", "tls12"] }
+rustls = { version = "0.23.47", default-features = false, features = ["std", "tls12"] }
 rcgen = "0.14.10"

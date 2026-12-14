@@ -342,3 +342,68 @@ fn dropping_unpolled_driver_terminates_both_halves() {
         })
         .unwrap();
 }
+
+#[test]
+fn authenticated_tls_roundtrip_between_native_workers() {
+    use std::{num::NonZeroUsize, sync::mpsc, thread};
+
+    use async_lattice::{executor::TaskSpawner, native::ThreadPool};
+
+    let owner = ThreadPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+    let pool = owner.handle();
+    let server = pool.next_worker().unwrap();
+    let client = pool.next_worker().unwrap();
+    let (listen, address) = oneshot::channel();
+    let (done, completed) = mpsc::channel();
+    let server_done = done.clone();
+    let (server_config, client_config) = configs();
+
+    let provider = NativeProvider::new(server.reactor().clone());
+    server.spawn_task(async move {
+        let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        listen.send(listener.local_addr().unwrap()).unwrap();
+        let (reader, writer) = listener.accept().await.unwrap().split();
+        let mut session = RustlsServer::new(server_config)
+            .accept(reader, writer)
+            .await
+            .unwrap();
+        assert_eq!(session.alpn(), Some(&b"dot"[..]));
+        assert_eq!(read_bytes(&mut session, 3).await, b"abc".as_slice());
+        write_all(&mut session, b"xyz").await.unwrap();
+        assert_eq!(
+            session
+                .read_append(&mut Vec::with_capacity(8))
+                .await
+                .unwrap(),
+            0
+        );
+        server_done.send(thread::current().id()).unwrap();
+    });
+
+    let provider = NativeProvider::new(client.reactor().clone());
+    client.spawn_task(async move {
+        let (reader, writer) = TcpConnector::connect(&provider, address.await.unwrap())
+            .await
+            .unwrap()
+            .split();
+        let mut session = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+            .connect(reader, writer)
+            .await
+            .unwrap();
+        assert_eq!(session.version(), TlsVersion::Tls13);
+        assert_eq!(session.alpn(), Some(&b"dot"[..]));
+        write_all(&mut session, b"abc").await.unwrap();
+        assert_eq!(read_bytes(&mut session, 3).await, b"xyz".as_slice());
+        session.close().await.unwrap();
+        done.send(thread::current().id()).unwrap();
+    });
+
+    let limit = Duration::from_secs(5);
+    assert_ne!(
+        completed.recv_timeout(limit).unwrap(),
+        completed.recv_timeout(limit).unwrap()
+    );
+    owner.shutdown().unwrap();
+}

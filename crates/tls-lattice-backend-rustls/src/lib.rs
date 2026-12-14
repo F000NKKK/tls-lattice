@@ -17,10 +17,7 @@ pub use session::RustlsSession;
 
 /// Rustls-specific QUIC handshake types. QUIC owns packet protection,
 /// transport parameters, encryption-level routing and retransmission.
-pub mod quic {
-    pub use rustls::Error;
-    pub use rustls::quic::{Connection, KeyChange, Space};
-}
+pub mod quic;
 
 /// Client engine with explicit certificate verification and peer identity.
 pub struct RustlsClient {

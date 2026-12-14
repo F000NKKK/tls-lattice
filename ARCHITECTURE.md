@@ -35,3 +35,8 @@ QUIC must supply ordered, authenticated CRYPTO data by packet number space,
 validate transport parameters, and apply key changes only to the appropriate
 packet space. These entry points do not supply a QUIC connection, packet I/O,
 or HTTP/3; those layers are independent of this TLS backend.
+
+QUIC v1 Initial keys come from the configured backend's QUIC-compatible
+AES-128-GCM/SHA-256 suite and the appropriate Client Initial DCID. They
+are distinct from the secret Handshake and 1-RTT keys. Initial packet
+protection alone does not authenticate the peer.

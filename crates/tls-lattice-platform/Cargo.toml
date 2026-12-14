@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 description = "Runtime-independent TLS handshake and session contracts."
 
+[features]
+linux = ["async-lattice/linux"]
+windows = ["async-lattice/windows"]
+macos = ["async-lattice/macos"]
+
 [dependencies]
 async-lattice.workspace = true
 tls-lattice-model.workspace = true

@@ -8,6 +8,9 @@ repository.workspace = true
 description = "Unified TLS Lattice facade."
 
 [features]
+linux = ["tls-lattice-platform/linux", "tls-lattice-backend-rustls?/linux"]
+windows = ["tls-lattice-platform/windows", "tls-lattice-backend-rustls?/windows"]
+macos = ["tls-lattice-platform/macos", "tls-lattice-backend-rustls?/macos"]
 default = []
 rustls-ring = ["dep:tls-lattice-backend-rustls", "tls-lattice-backend-rustls/ring"]
 rustls-aws-lc = ["dep:tls-lattice-backend-rustls", "tls-lattice-backend-rustls/aws-lc"]

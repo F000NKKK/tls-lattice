@@ -270,13 +270,10 @@ fn duplex_read_wait_does_not_block_writing() {
                     .unwrap();
                 let (mut reader, mut writer, driver) = session.into_duplex().unwrap();
                 let application = async {
-                    let (answer, ()) = async_lattice::join!(
-                        read_bytes(&mut reader, 3),
-                        async {
-                            write_all(&mut writer, b"abc").await.unwrap();
-                            writer.flush().await.unwrap();
-                        }
-                    );
+                    let (answer, ()) = async_lattice::join!(read_bytes(&mut reader, 3), async {
+                        write_all(&mut writer, b"abc").await.unwrap();
+                        writer.flush().await.unwrap();
+                    });
                     assert_eq!(answer, b"xyz".as_slice());
                     let mut eof = Vec::with_capacity(8);
                     assert_eq!(reader.read_append(&mut eof).await.unwrap(), 0);

@@ -1,4 +1,7 @@
-#![cfg(all(target_os = "linux", any(feature = "ring", feature = "aws-lc")))]
+#![cfg(all(
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
+    any(feature = "ring", feature = "aws-lc")
+))]
 
 use std::{
     io,

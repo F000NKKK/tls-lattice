@@ -21,7 +21,7 @@ tls-lattice-model.workspace = true
 tls-lattice-platform.workspace = true
 rustls.workspace = true
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dev-dependencies]
 async-lattice = { workspace = true, features = ["native"] }
 transport-lattice = { workspace = true, features = ["native"] }
 rcgen.workspace = true

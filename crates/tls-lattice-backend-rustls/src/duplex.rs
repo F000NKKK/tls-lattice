@@ -252,7 +252,6 @@ async fn write_pump(shared: &Shared, mut writer: impl AsyncWrite) -> io::Result<
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

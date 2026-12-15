@@ -9,8 +9,8 @@ license = "MPL-2.0"
 repository = "https://github.com/F000NKKK/tls-lattice"
 
 [workspace.dependencies]
-async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "b7c77274e156112b0c7e36052d5e15b031c8e23e", version = "0.1.0", default-features = false }
-transport-lattice = { git = "https://github.com/F000NKKK/transport-lattice", rev = "7b1b82fc3660bf5fa44937850b57e6df99db77fa", version = "0.1.0", default-features = false }
+async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "2978c29561ec2804c4c0250a565d37c34df95af5", version = "0.1.0", default-features = false }
+transport-lattice = { git = "https://github.com/F000NKKK/transport-lattice", rev = "fc18794c32482f866d649f0d19fe8de87ce6ff14", version = "0.1.0", default-features = false }
 tls-lattice-model = { path = "crates/tls-lattice-model", version = "0.1.0" }
 tls-lattice-platform = { path = "crates/tls-lattice-platform", version = "0.1.0" }
 tls-lattice-backend-rustls = { path = "crates/tls-lattice-backend-rustls", version = "0.1.0", default-features = false }

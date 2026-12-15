@@ -26,7 +26,11 @@ The rustls backend now implements the opt-in duplex capability using one
 protocol-state owner and two independently polled transport pumps. Each pump
 owns its raw half. Ciphertext buffers move between the owner and pumps;
 plaintext requests/replies require bounded owned storage because application
-buffers are borrowed across tasks. The driver never holds a mutex across I/O
+buffers are borrowed across tasks. Each application half retains one reusable
+plaintext allocation, transfers it to the engine during an operation and
+recovers it with the reply. A pending read retains its allocation across
+WouldBlock; a write returns its allocation only after ciphertext delivery.
+The driver never holds a mutex across I/O
 or cryptography. Each write completes after encrypted delivery and flush.
 Dropping either application half, cancelling an in-flight operation, or
 abandoning the driver aborts the session and wakes the remaining operations.

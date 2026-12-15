@@ -15,6 +15,7 @@ pub(super) async fn run(
     let mut incoming = Some(incoming);
     let mut outgoing = Some(outgoing);
     let mut pending_write = None;
+    let mut pending_read = None;
     loop {
         let change = shared.changed.listen();
         shared.check()?;
@@ -47,8 +48,8 @@ pub(super) async fn run(
         // Do not admit another application write until all previous
         // ciphertext has been delivered.
         if outgoing.is_some() && !connection.wants_write() {
-            if let Some(count) = pending_write.take() {
-                shared.lock().write_reply = Some(count);
+            if let Some(reply) = pending_write.take() {
+                shared.lock().write_reply = Some(reply);
                 shared.changed.notify();
             }
             let request = shared.lock().write_request.take();
@@ -57,23 +58,25 @@ pub(super) async fn run(
                 if count == 0 {
                     return Err(io::ErrorKind::WriteZero.into());
                 }
-                pending_write = Some(count);
+                pending_write = Some((count, data));
             }
         }
 
-        let limit = shared.lock().read_limit;
-        if let Some(limit) = limit {
-            let mut data = vec![0; limit];
+        if pending_read.is_none() {
+            pending_read = shared.lock().read_request.take();
+        }
+        if let Some(mut data) = pending_read.take() {
             match connection.reader().read(&mut data) {
                 Ok(count) => {
                     data.truncate(count);
                     let mut state = shared.lock();
-                    state.read_limit = None;
                     state.read_reply = Some(data);
                     drop(state);
                     shared.changed.notify();
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    // Keep the same initialized allocation for the next poll.
+                    pending_read = Some(data);
                     // Bound TLS control-record buffering even when the
                     // peer stops reading. At most one encrypted read is
                     // in flight, and no new one while output is queued.
@@ -99,9 +102,9 @@ pub(super) async fn run(
             shared.lock().write_start = Some(bytes);
             shared.changed.notify();
         } else if outgoing.is_some()
-            && let Some(count) = pending_write.take()
+            && let Some(reply) = pending_write.take()
         {
-            shared.lock().write_reply = Some(count);
+            shared.lock().write_reply = Some(reply);
             shared.changed.notify();
         }
 

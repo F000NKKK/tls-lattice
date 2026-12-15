@@ -2,7 +2,7 @@
 
 use std::{
     future::Future,
-    io,
+    io, mem,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -23,10 +23,10 @@ mod engine;
 #[derive(Default)]
 struct State {
     terminal: Option<io::ErrorKind>,
-    read_limit: Option<usize>,
+    read_request: Option<Vec<u8>>,
     read_reply: Option<Vec<u8>>,
     write_request: Option<Vec<u8>>,
-    write_reply: Option<usize>,
+    write_reply: Option<(usize, Vec<u8>)>,
     // At most one raw operation per direction, with owned buffers passed
     // between the engine and transport pumps.
     read_start: Option<Vec<u8>>,
@@ -112,11 +112,11 @@ impl Drop for DriverGuard {
 
 /// Independently usable TLS reader. Cancelling an in-flight operation or
 /// dropping either half terminates this connection rather than losing data.
-pub struct DuplexReader(Arc<Shared>);
+pub struct DuplexReader(Arc<Shared>, Vec<u8>);
 
 /// Independently usable TLS writer. Each successful write acknowledges
 /// ciphertext delivery to the underlying writer, including its flush.
-pub struct DuplexWriter(Arc<Shared>);
+pub struct DuplexWriter(Arc<Shared>, Vec<u8>);
 
 impl Drop for DuplexReader {
     fn drop(&mut self) {
@@ -141,11 +141,16 @@ impl AsyncRead for DuplexReader {
             shared: &self.0,
             armed: true,
         };
-        self.0.lock().read_limit = Some(limit);
+        // The driver owns the scratch allocation while a read is pending.
+        // Cancellation leaves the caller's original buffer untouched.
+        self.1.resize(limit, 0);
+        self.0.lock().read_request = Some(mem::take(&mut self.1));
         self.0.changed.notify();
         let data = self.0.wait(|state| state.read_reply.take()).await?;
         let count = data.len();
         buffer.extend_from_slice(&data);
+        self.1 = data;
+        self.1.clear();
         guard.armed = false;
         Ok(count)
     }
@@ -161,11 +166,16 @@ impl AsyncWrite for DuplexWriter {
             shared: &self.0,
             armed: true,
         };
-        // One bounded owned plaintext request is needed across the task
-        // boundary. A borrowed slice cannot outlive this operation.
-        self.0.lock().write_request = Some(buffer[..buffer.len().min(WRITE_CHUNK)].to_vec());
+        // Reuse a bounded owned request across the task boundary.
+        // A borrowed slice cannot outlive this operation.
+        self.1.clear();
+        self.1
+            .extend_from_slice(&buffer[..buffer.len().min(WRITE_CHUNK)]);
+        self.0.lock().write_request = Some(mem::take(&mut self.1));
         self.0.changed.notify();
-        let count = self.0.wait(|state| state.write_reply.take()).await?;
+        let (count, data) = self.0.wait(|state| state.write_reply.take()).await?;
+        self.1 = data;
+        self.1.clear();
         guard.armed = false;
         Ok(count)
     }
@@ -208,8 +218,8 @@ pub(super) fn split<R: AsyncRead + 'static, W: AsyncWrite + 'static>(
         result
     });
     (
-        DuplexReader(Arc::clone(&shared)),
-        DuplexWriter(shared),
+        DuplexReader(Arc::clone(&shared), Vec::new()),
+        DuplexWriter(shared, Vec::new()),
         driver,
     )
 }
@@ -239,5 +249,85 @@ async fn write_pump(shared: &Shared, mut writer: impl AsyncWrite) -> io::Result<
         buffer.clear();
         shared.lock().write_done = Some(buffer);
         shared.changed.notify();
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll, Waker};
+
+    #[test]
+    fn read_reuses_plaintext_storage_across_requests() {
+        let shared = Arc::new(Shared::default());
+        let mut reader = DuplexReader(Arc::clone(&shared), Vec::new());
+        let mut out = Vec::with_capacity(16);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut pointer = None;
+        for payload in [b"first".as_slice(), b"second".as_slice()] {
+            out.clear();
+            {
+                let mut future = std::pin::pin!(reader.read_append(&mut out));
+                assert!(future.as_mut().poll(&mut cx).is_pending());
+                let mut request = shared.lock().read_request.take().unwrap();
+                if let Some(previous) = pointer {
+                    assert_eq!(request.as_ptr(), previous);
+                }
+                pointer = Some(request.as_ptr());
+                assert!(request.len() >= payload.len());
+                request[..payload.len()].copy_from_slice(payload);
+                request.truncate(payload.len());
+                shared.lock().read_reply = Some(request);
+                shared.changed.notify();
+                assert!(matches!(
+                    future.as_mut().poll(&mut cx),
+                    Poll::Ready(Ok(count)) if count == payload.len()
+                ));
+            }
+            assert_eq!(out, payload);
+        }
+    }
+
+    #[test]
+    fn write_reuses_plaintext_storage_after_acknowledgement() {
+        let shared = Arc::new(Shared::default());
+        let mut writer = DuplexWriter(Arc::clone(&shared), Vec::new());
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut pointer = None;
+        for payload in [b"second".as_slice(), b"first".as_slice()] {
+            let mut future = std::pin::pin!(writer.write(payload));
+            assert!(future.as_mut().poll(&mut cx).is_pending());
+            let request = shared.lock().write_request.take().unwrap();
+            assert_eq!(request, payload);
+            if let Some(previous) = pointer {
+                assert_eq!(request.as_ptr(), previous);
+            }
+            pointer = Some(request.as_ptr());
+            shared.lock().write_reply = Some((payload.len(), request));
+            shared.changed.notify();
+            assert!(matches!(
+                future.as_mut().poll(&mut cx),
+                Poll::Ready(Ok(count)) if count == payload.len()
+            ));
+        }
+    }
+
+    #[test]
+    fn cancelled_read_preserves_caller_bytes_and_aborts_session() {
+        let shared = Arc::new(Shared::default());
+        let mut reader = DuplexReader(Arc::clone(&shared), Vec::new());
+        let mut out = Vec::with_capacity(16);
+        out.extend_from_slice(b"prefix");
+        let mut cx = Context::from_waker(Waker::noop());
+        {
+            let mut future = std::pin::pin!(reader.read_append(&mut out));
+            assert!(future.as_mut().poll(&mut cx).is_pending());
+        }
+        assert_eq!(out, b"prefix");
+        assert_eq!(
+            shared.check().unwrap_err().kind(),
+            io::ErrorKind::ConnectionAborted
+        );
     }
 }

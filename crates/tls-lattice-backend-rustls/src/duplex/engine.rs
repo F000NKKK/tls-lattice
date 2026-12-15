@@ -29,9 +29,12 @@ pub(super) async fn run(
                 if connection.read_tls(&mut input)? == 0 {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
-                connection
-                    .process_new_packets()
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                connection.process_new_packets().map_err(|error| {
+                    tls_lattice_platform::TlsProtocolError::into_io(
+                        io::ErrorKind::InvalidData,
+                        error,
+                    )
+                })?;
             }
             bytes.clear();
             incoming = Some(bytes);

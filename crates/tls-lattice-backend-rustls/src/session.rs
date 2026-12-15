@@ -95,9 +95,9 @@ impl<R: AsyncRead, W: AsyncWrite> RustlsSession<R, W> {
             if self.connection.read_tls(&mut input)? == 0 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            self.connection
-                .process_new_packets()
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            self.connection.process_new_packets().map_err(|error| {
+                tls_lattice_platform::TlsProtocolError::into_io(io::ErrorKind::InvalidData, error)
+            })?;
         }
         Ok(())
     }

@@ -14,6 +14,12 @@ cancelled or failed I/O. Test certificate verification, clean close and
 transport truncation explicitly. TLS state and encryption require bounded
 engine and ciphertext buffers; this is not a zero-copy encryption claim.
 
+At the platform boundary an engine protocol/authentication error retains its
+cause as `TlsProtocolError` within `std::io::Error`. Consumers can distinguish
+it from ordinary transport failures without relying on a particular engine
+or diagnostic text. The existing I/O result and error kind are unchanged;
+raw socket errors are not relabeled.
+
 ## Explicit duplex driver
 
 The rustls backend now implements the opt-in duplex capability using one

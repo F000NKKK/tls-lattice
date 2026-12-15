@@ -7,6 +7,38 @@ use std::{future::Future, io};
 use async_lattice::io::{AsyncRead, AsyncWrite};
 use tls_lattice_model::TlsVersion;
 
+/// TLS engine error carried inside the existing I/O result.
+#[derive(Debug)]
+pub struct TlsProtocolError(Box<dyn std::error::Error + Send + Sync>);
+
+impl TlsProtocolError {
+    /// Preserves a TLS engine error; do not wrap failures of the underlying I/O.
+    pub fn into_io(
+        kind: io::ErrorKind,
+        cause: impl std::error::Error + Send + Sync + 'static,
+    ) -> io::Error {
+        io::Error::new(kind, Self(Box::new(cause)))
+    }
+
+    /// Checks the origin without depending on the TLS engine or error text.
+    #[must_use]
+    pub fn is_io(error: &io::Error) -> bool {
+        error.get_ref().is_some_and(|cause| cause.is::<Self>())
+    }
+}
+
+impl std::fmt::Display for TlsProtocolError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, out)
+    }
+}
+
+impl std::error::Error for TlsProtocolError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
 /// Established, exclusively owned secure byte stream.
 ///
 /// An interrupted or failed I/O operation may invalidate the session.

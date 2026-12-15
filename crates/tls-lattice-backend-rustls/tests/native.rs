@@ -137,11 +137,22 @@ fn wrong_identity_is_rejected() {
                     .await
                     .unwrap()
                     .split();
+                let result = RustlsClient::new(client_config, "wrong.example".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await;
+                let Err(error) = result else {
+                    panic!("wrong identity accepted");
+                };
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                assert!(tls_lattice_platform::TlsProtocolError::is_io(&error));
                 assert!(
-                    RustlsClient::new(client_config, "wrong.example".try_into().unwrap())
-                        .connect(reader, writer)
-                        .await
-                        .is_err()
+                    error
+                        .get_ref()
+                        .unwrap()
+                        .source()
+                        .unwrap()
+                        .is::<rustls::Error>(),
+                    "the original engine error remains available"
                 );
             };
             async_lattice::join!(server, client);
@@ -406,4 +417,44 @@ fn authenticated_tls_roundtrip_between_native_workers() {
         completed.recv_timeout(limit).unwrap()
     );
     owner.shutdown().unwrap();
+}
+
+#[test]
+fn transport_closure_before_authentication_keeps_io_origin() {
+    let mut runtime = Runtime::new().unwrap();
+    let clock = runtime.handle();
+    let (_, client_config) = configs();
+    runtime
+        .block_on_until(Instant::now() + Duration::from_secs(5), async {
+            let provider = NativeProvider::new(clock.reactor().clone());
+            let listener = TcpBind::bind(&provider, "127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = async {
+                let (mut reader, writer) = listener.accept().await.unwrap().split();
+                let mut bytes = Vec::with_capacity(4096);
+                assert_ne!(reader.read_append(&mut bytes).await.unwrap(), 0);
+                drop((reader, writer));
+            };
+            let client = async {
+                let (reader, writer) = TcpConnector::connect(&provider, address)
+                    .await
+                    .unwrap()
+                    .split();
+                let result = RustlsClient::new(client_config, "localhost".try_into().unwrap())
+                    .connect(reader, writer)
+                    .await;
+                let Err(error) = result else {
+                    panic!("closed transport completed TLS");
+                };
+                assert!(matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                ));
+                assert!(!tls_lattice_platform::TlsProtocolError::is_io(&error));
+            };
+            async_lattice::join!(server, client);
+        })
+        .unwrap();
 }

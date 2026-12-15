@@ -46,3 +46,29 @@ QUIC v1 Initial keys come from the configured backend's QUIC-compatible
 AES-128-GCM/SHA-256 suite and the appropriate Client Initial DCID. They
 are distinct from the secret Handshake and 1-RTT keys. Initial packet
 protection alone does not authenticate the peer.
+
+## Executable TLS workspace boundaries
+
+The four-crate workspace is checked by [scripts/check_architecture.py](scripts/check_architecture.py).
+Model has no dependencies; Platform uses Model and Async contracts without
+an engine. The rustls backend alone uses rustls, with its upstream defaults
+disabled. Native Async, Transport and rcgen are target-specific development
+edges for backend tests; Transport is not a production dependency here.
+The facade keeps its default empty and disables backend defaults, selecting
+Ring or AWS-LC explicitly. The existing direct backend default Ring remains
+an intentional compatibility contract; it does not select Ring through the
+facade. Platform selectors weakly forward to the optional engine.
+
+The independent architecture job uses the Rust 1.100 workspace MSRV and
+checks required declarations, target predicates, dependency kinds, internal
+package identities and exact requested/default feature contracts. Run from
+the root with Python 3 and Cargo:
+
+```sh
+python3 scripts/check_architecture.py --self-test
+python3 scripts/check_architecture.py
+```
+
+This check complements the existing resolved runtime check and native
+handshake tests. It is not a cryptographic audit, a proof of provider selection
+at runtime or a complete transitive feature-resolution test.

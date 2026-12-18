@@ -15,7 +15,7 @@ use async_lattice::{
     runtime::{
         oneshot,
         race::{Either, race},
-        timer::{TimeoutResult, timeout_at},
+        timer::{TimeoutError, timeout_at},
     },
 };
 use rcgen::{CertifiedKey, generate_simple_self_signed};
@@ -240,7 +240,7 @@ fn cancelled_read_invalidates_session() {
                         session.read_append(&mut buffer),
                     )
                     .await,
-                    TimeoutResult::Elapsed
+                    Err(TimeoutError::Elapsed)
                 ));
                 assert!(buffer.is_empty());
                 assert!(session.read_append(&mut buffer).await.is_err());

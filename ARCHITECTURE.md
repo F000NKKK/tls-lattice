@@ -76,3 +76,7 @@ python3 scripts/check_architecture.py
 This check complements the existing resolved runtime check and native
 handshake tests. It is not a cryptographic audit, a proof of provider selection
 at runtime or a complete transitive feature-resolution test.
+
+The Async contracts and native Transport development dependency use the same
+published Async and Materia 0.5.0 foundation. CI checks the exact declared Async
+registry release and rejects duplicate or older resolved foundation identities.

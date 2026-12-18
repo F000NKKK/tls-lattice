@@ -20,7 +20,8 @@
 
 ## 📖 Overview
 
-Typed secure stream contracts and replaceable TLS engines over Async Lattice.
+Typed secure stream contracts and replaceable TLS engines over Async Lattice
+0.5.0, using the same published foundation as Transport Lattice.
 
 The first backend uses rustls for TLS 1.2/1.3, authentication and encryption.
 The application supplies the transport halves and deadline. No Tokio,
